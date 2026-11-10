@@ -71,6 +71,23 @@ VALUES (?, ?, ?)
       ingested_at = datetime.now(timezone.utc)
 
       if not states:
+        end_time = datetime.now(timezone.utc)
+
+        conn.execute("""
+        UPDATE ops.ingestion_runs
+        SET
+          completed_at = ?,
+          status = ?,
+          error_message = ?
+        WHERE run_id = ?
+        """,
+        [
+          end_time,
+          "FAILED",
+          "No states returned",
+          run_id
+        ])
+
         print("API returned 0 active states.")
         conn.close()
         return
@@ -129,6 +146,23 @@ VALUES (?, ?, ?)
           " live_flight_states."
       )
     else:
+
+      end_time = datetime.now(timezone.utc)
+
+      conn.execute("""
+      UPDATE ops.ingestion_runs
+      SET
+        completed_at = ?,
+        status = ?,
+        error_message = ?
+      WHERE run_id = ?
+      """,
+      [
+        end_time,
+        "FAILED",
+        f"HTTP {response.status_code}",
+        run_id
+      ])
       print(f"API Error {response.status_code}: {response.text}")
 
   except Exception as e:
