@@ -2,11 +2,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 import duckdb
 import requests
+from ops.run_helpers import generate_run_id
 
 OPENSKY_LIVE_URL = "https://opensky-network.org/api/states/all"
 
 
 def ingest_data():
+
+  run_id = generate_run_id()
+
+  print(f"Run ID: {run_id}")
+  
   #Absolute path rooted in the project structure
   db_path = Path(__file__).resolve().parent.parent / "db" / "airline_ops.db"
   # db_path = Path("db/airline_ops.db")
