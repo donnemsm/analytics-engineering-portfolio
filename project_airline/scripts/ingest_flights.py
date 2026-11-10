@@ -1,0 +1,93 @@
+from datetime import datetime, timezone
+from pathlib import Path
+import duckdb
+import requests
+
+OPENSKY_LIVE_URL = "https://opensky-network.org/api/states/all"
+
+
+def ingest_data():
+  #Absolute path rooted in the project structure
+  db_path = Path(__file__).resolve().parent.parent / "db" / "airline_ops.db"
+  # db_path = Path("db/airline_ops.db")
+  db_path.parent.mkdir(parents=True, exist_ok=True)
+  conn = duckdb.connect(str(db_path))
+
+  # Ensure the real live flight states table exists
+  conn.execute("""
+        CREATE TABLE IF NOT EXISTS live_flight_states (
+            icao24 VARCHAR,
+            callsign VARCHAR,
+            origin_country VARCHAR,
+            time_position BIGINT,
+            last_contact BIGINT,
+            longitude DOUBLE,
+            latitude DOUBLE,
+            baro_altitude DOUBLE,
+            on_ground BOOLEAN,
+            velocity DOUBLE,
+            true_track DOUBLE,
+            vertical_rate DOUBLE,
+            ingested_at TIMESTAMP
+        );
+    """)
+
+  print(
+      f"[{datetime.now(timezone.utc)}] Executing live ingestion worker:"
+      " connecting to OpenSky..."
+  )
+
+  try:
+    response = requests.get(OPENSKY_LIVE_URL, timeout=30)
+
+    if response.status_code == 200:
+      data = response.json()
+      states = data.get("states", [])
+      ingested_at = datetime.now(timezone.utc)
+
+      if not states:
+        print("API returned 0 active states.")
+        conn.close()
+        return
+
+      rows = []
+      for s in states:
+        # OpenSky returns a list array for each state vector
+        rows.append((
+            s[0],  # icao24
+            s[1].strip() if s[1] else None,  # callsign
+            s[2],  # origin_country
+            s[3],  # time_position
+            s[4],  # last_contact
+            s[5],  # longitude
+            s[6],  # latitude
+            s[7],  # baro_altitude
+            s[8],  # on_ground
+            s[9],  # velocity
+            s[10],  # true_track
+            s[11],  # vertical_rate
+            ingested_at,
+        ))
+
+      conn.executemany(
+          """
+            INSERT INTO live_flight_states VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+          rows,
+      )
+
+      print(
+          f"Successfully ingested {len(rows)} real aircraft vectors into"
+          " live_flight_states."
+      )
+    else:
+      print(f"API Error {response.status_code}: {response.text}")
+
+  except Exception as e:
+    print(f"Ingestion failed with exception: {e}")
+
+  conn.close()
+
+
+if __name__ == "__main__":
+  ingest_data()
