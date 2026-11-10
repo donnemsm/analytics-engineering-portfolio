@@ -11,13 +11,32 @@ def ingest_data():
 
   run_id = generate_run_id()
 
+  start_time = datetime.now(timezone.utc)
+
   print(f"Run ID: {run_id}")
-  
+
   #Absolute path rooted in the project structure
   db_path = Path(__file__).resolve().parent.parent / "db" / "airline_ops.db"
   # db_path = Path("db/airline_ops.db")
   db_path.parent.mkdir(parents=True, exist_ok=True)
   conn = duckdb.connect(str(db_path))
+
+  conn.execute("""
+INSERT INTO ops.ingestion_runs (
+
+    run_id,
+    started_at,
+    status
+
+)
+VALUES (?, ?, ?)
+""",
+[
+    run_id,
+    start_time,
+    "RUNNING"
+])
+
 
   # Ensure the real live flight states table exists
   conn.execute("""
@@ -81,6 +100,29 @@ def ingest_data():
         """,
           rows,
       )
+
+      end_time = datetime.now(timezone.utc)
+
+      duration = (
+          end_time - start_time
+      ).total_seconds()
+
+      conn.execute("""
+      UPDATE ops.ingestion_runs
+      SET
+          completed_at = ?,
+          status = ?,
+          rows_received = ?,
+          duration_seconds = ?
+      WHERE run_id = ?
+      """,
+[
+    end_time,
+    "SUCCESS",
+    len(rows),
+    duration,
+    run_id
+])
 
       print(
           f"Successfully ingested {len(rows)} real aircraft vectors into"
