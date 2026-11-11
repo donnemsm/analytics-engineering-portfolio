@@ -1,118 +1,89 @@
 from pathlib import Path
 import duckdb
 
+def get_total_runs(conn):
+    return conn.execute("""
+        SELECT COUNT(*)
+        FROM ops.ingestion_runs
+    """).fetchone()[0]
+
+
+def get_successful_runs(conn):
+    return conn.execute("""
+        SELECT COUNT(*)
+        FROM ops.ingestion_runs
+        WHERE status = 'SUCCESS'
+    """).fetchone()[0]
+
+def get_failed_runs(conn):
+    return conn.execute("""
+        SELECT COUNT(*)
+        FROM ops.ingestion_runs
+        WHERE status = 'FAILE*'
+    """).fetchone()[0]
+
+def get_failed_runs(conn):
+    return conn.execute("""
+        SELECT COUNT(*)
+        FROM ops.ingestion_runs
+        WHERE status = 'FAILED'
+    """).fetchone()[0]
+
+def get_running_runs(conn):
+    return conn.execute("""
+        SELECT COUNT(*)
+        FROM ops.ingestion_runs
+        WHERE status = 'RUNNING'
+    """).fetchone()[0]
+
 db_path = Path("db/airline_ops.db")
 
 conn = duckdb.connect(str(db_path))
 
-# Total Runs
-total_runs = conn.execute("""
-SELECT COUNT(*)
-FROM ops.ingestion_runs
-""").fetchone()[0]
+total_runs = get_total_runs(conn)
+successful_runs = get_successful_runs(conn)
+failed_runs = get_failed_runs(conn)
+running_runs = get_running_runs(conn)
 
-# Successful Runs
-successful_runs = conn.execute("""
-SELECT COUNT(*)
-FROM ops.ingestion_runs
-WHERE status = 'SUCCESS'
-""").fetchone()[0]
+print("\n" + "=" * 40)
+print("PROJECT AIRLINE HEALTH REPORT")
+print("=" * 40)
 
-# Failed Runs
-failed_runs = conn.execute("""
-SELECT COUNT(*)
-FROM ops.ingestion_runs
-WHERE status = 'FAILED'
-""").fetchone()[0]
+print("\nExecution Metrics")
+print("-" * 20)
 
-print("\nINGESTION HEALTH REPORT")
-print("-" * 30)
-print(f"Total Runs:      {total_runs}")
+print(f"Total Runs: {total_runs}")
 print(f"Successful Runs: {successful_runs}")
-print(f"Failed Runs:     {failed_runs}")
+print(f"Failed Runs: {failed_runs}")
+print(f"Running Runs: {running_runs}")
 
 
-status_counts = conn.execute("""
-SELECT status, COUNT(*)
-FROM ops.ingestion_runs
-GROUP BY status
-ORDER BY status
-""").fetchall()
-
-print("\nSTATUS BREAKDOWN")
-print("-" * 30)
-
-for status, count in status_counts:
-    print(f"{status}: {count}")
-
-
-success_rate = conn.execute("""
-SELECT ROUND(
-    100.0 *
-    SUM(CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END)
-    / COUNT(*),
+success_rate = round(
+    (successful_runs / total_runs) * 100,
     2
 )
-FROM ops.ingestion_runs
-""").fetchone()[0]
 
 print(f"\nSuccess Rate: {success_rate}%")
 
-avg_runtime = conn.execute("""
-SELECT ROUND(AVG(duration_seconds), 2)
-FROM ops.ingestion_runs
-WHERE status = 'SUCCESS'
-""").fetchone()[0]
-
-print(f"Average Runtime: {avg_runtime} sec")
-
-avg_rows = conn.execute("""
-SELECT ROUND(AVG(rows_received), 2)
-FROM ops.ingestion_runs
-WHERE status = 'SUCCESS'
-""").fetchone()[0]
-
-print(f"Average Rows Received: {avg_rows}")
-
-latest_success = conn.execute("""
-SELECT
-    run_id,
-    completed_at,
-    rows_received,
-    duration_seconds
-FROM ops.ingestion_runs
-WHERE status = 'SUCCESS'
-ORDER BY completed_at DESC
-LIMIT 1
-""").fetchone()
-
-print("\nLATEST SUCCESS")
-print("-" * 30)
-print(f"Run ID: {latest_success[0]}")
-print(f"Completed At: {latest_success[1]}")
-print(f"Rows Received: {latest_success[2]}")
-print(f"Duration: {latest_success[3]} sec")
-
-latest_failure = conn.execute("""
-SELECT
-    run_id,
-    completed_at,
-    error_message
-FROM ops.ingestion_runs
-WHERE status = 'FAILED'
-ORDER BY completed_at DESC
-LIMIT 1
-""").fetchone()
-
-print("\nLATEST FAILURE")
-print("-" * 30)
-
-if latest_failure:
-    print(f"Run ID: {latest_failure[0]}")
-    print(f"Completed At: {latest_failure[1]}")
-    print(f"Error: {latest_failure[2]}")
+if success_rate >= 95:
+    health_score = "GOOD"
+elif success_rate >= 90:
+    health_score = "FAIR"
 else:
-    print("No failures recorded.")
+    health_score = "POOR"
+
+print(f"Pipeline Health: {health_score}")
 
 
-conn.close()
+print("\nAlerts")
+print("-" * 20)
+
+if running_runs > 0:
+    print(f"WARNING: {running_runs} runs still marked RUNNING")
+
+if failed_runs > 0:
+    print(f"WARNING: {failed_runs} failed runs detected")
+
+if failed_runs == 0 and running_runs == 0:
+    print("No alerts detected.")
+
