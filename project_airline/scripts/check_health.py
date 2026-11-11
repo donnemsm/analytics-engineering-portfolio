@@ -61,6 +61,23 @@ def get_latest_failure(conn):
         LIMIT 1
     """).fetchone()
 
+
+def get_avg_runtime(conn):
+    return conn.execute("""
+        SELECT ROUND(AVG(duration_seconds), 2)
+        FROM ops.ingestion_runs
+        WHERE status = 'SUCCESS'
+    """).fetchone()[0]
+
+
+def get_avg_rows_received(conn):
+    return conn.execute("""
+        SELECT ROUND(AVG(rows_received), 2)
+        FROM ops.ingestion_runs
+        WHERE status = 'SUCCESS'
+    """).fetchone()[0]
+    
+
 db_path = Path("db/airline_ops.db")
 
 conn = duckdb.connect(str(db_path))
@@ -70,8 +87,16 @@ successful_runs = get_successful_runs(conn)
 failed_runs = get_failed_runs(conn)
 running_runs = get_running_runs(conn)
 
+success_rate = round(
+    (successful_runs / total_runs) * 100,
+    2
+)
+
 latest_success = get_latest_success(conn)
 latest_failure = get_latest_failure(conn)
+
+avg_runtime = get_avg_runtime(conn)
+avg_rows = get_avg_rows_received(conn)
 
 
 print("\n" + "=" * 40)
@@ -87,11 +112,11 @@ print(f"Failed Runs: {failed_runs}")
 print(f"Running Runs: {running_runs}")
 
 
-success_rate = round(
-    (successful_runs / total_runs) * 100,
-    2
-)
+print("\nPerformance Metrics")
+print("-" * 20)
 
+print(f"Average Runtime: {avg_runtime} sec")
+print(f"Average Rows Received: {avg_rows}")
 print(f"\nSuccess Rate: {success_rate}%")
 
 if success_rate >= 95:
