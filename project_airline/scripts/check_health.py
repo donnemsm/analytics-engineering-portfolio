@@ -36,6 +36,31 @@ def get_running_runs(conn):
         WHERE status = 'RUNNING'
     """).fetchone()[0]
 
+def get_latest_success(conn):
+    return conn.execute("""
+        SELECT
+            run_id,
+            completed_at,
+            rows_received,
+            duration_seconds
+        FROM ops.ingestion_runs
+        WHERE status = 'SUCCESS'
+        ORDER BY completed_at DESC
+        LIMIT 1
+    """).fetchone()
+
+def get_latest_failure(conn):
+    return conn.execute("""
+        SELECT
+            run_id,
+            completed_at,
+            error_message
+        FROM ops.ingestion_runs
+        WHERE status = 'FAILED'
+        ORDER BY completed_at DESC
+        LIMIT 1
+    """).fetchone()
+
 db_path = Path("db/airline_ops.db")
 
 conn = duckdb.connect(str(db_path))
@@ -44,6 +69,10 @@ total_runs = get_total_runs(conn)
 successful_runs = get_successful_runs(conn)
 failed_runs = get_failed_runs(conn)
 running_runs = get_running_runs(conn)
+
+latest_success = get_latest_success(conn)
+latest_failure = get_latest_failure(conn)
+
 
 print("\n" + "=" * 40)
 print("PROJECT AIRLINE HEALTH REPORT")
@@ -87,3 +116,22 @@ if failed_runs > 0:
 if failed_runs == 0 and running_runs == 0:
     print("No alerts detected.")
 
+print("\nLatest Success")
+print("-" * 20)
+
+if latest_success:
+    print(f"Run ID: {latest_success[0]}")
+    print(f"Completed At: {latest_success[1]}")
+    print(f"Rows Received: {latest_success[2]}")
+    print(f"Duration: {latest_success[3]} sec")
+
+
+print("\nLatest Failure")
+print("-" * 20)
+
+if latest_failure:
+    print(f"Run ID: {latest_failure[0]}")
+    print(f"Completed At: {latest_failure[1]}")
+    print(f"Error: {latest_failure[2]}")
+else:
+    print("No failures recorded.")
