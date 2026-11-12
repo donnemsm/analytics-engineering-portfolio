@@ -12,7 +12,9 @@ def get_row_count(conn):
 
 total_rows = get_row_count(conn)
 
-print(total_rows)
+print("\n" + "=" * 40)
+print("PROJECT AIRLINE DATA PROFILING REPORT")
+print("=" * 40)
 
 
 def get_column_inventory(conn):
@@ -84,7 +86,42 @@ for column in column_names:
         2
     )
 
-
-    print(
-        f"{column}: {null_count} ({null_pct}%)"
+    completeness_pct = round(100 - null_pct, 2
     )
+
+    print(f"{column}:")
+    print(f"    Nulls: {null_count} ({null_pct}%)")
+    print(f"    Completeness: {completeness_pct}%")
+
+
+def get_distinct_icao24(conn):
+    return conn.execute("""
+        SELECT COUNT(DISTINCT icao24)
+        FROM live_flight_states
+    """).fetchone()[0]
+
+distinct_icao24 = get_distinct_icao24(conn)
+
+print("\nCANDIDATE KEY ANALYSIS")
+print("-" * 20)
+print(f"Total Rows: {total_rows}")
+print(f"Distinct ICAO24: {distinct_icao24}")
+
+def get_distinct_icao24_ingested(conn):
+    return conn.execute("""
+        SELECT COUNT(*)
+        FROM (
+            SELECT DISTINCT
+                icao24,
+                ingested_at
+            FROM live_flight_states
+        )
+    """).fetchone()[0]
+
+distinct_icao24_ingested = \
+    get_distinct_icao24_ingested(conn)
+
+print(
+    f"Distinct ICAO24 + ingested_at: "
+    f"{distinct_icao24_ingested}"
+)
