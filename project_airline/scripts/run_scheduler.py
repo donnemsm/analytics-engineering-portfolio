@@ -40,15 +40,23 @@ def main():
     
     # Execution loop: Run immediately at target, then loop every 1800 seconds (30 minutes)
     while True:
-        try:
-            print(f"\n[{datetime.now(MANILA_TZ)}] Executing scheduled 30-minute ingestion...")
-            ingest_data()
-            print(f"[{datetime.now(MANILA_TZ)}] Ingestion complete.")
-        except Exception as e:
-            print(f"Error during ingestion execution: {e}")
-            
-        print("Sleeping for 30 minutes until next ingestion cycle...")
-        time.sleep(1800)
+      try:
+        print(f"[{datetime.now(MANILA_TZ)}] Executing scheduled ingestion...")
+        ingest_data()
+        print(f"[{datetime.now(MANILA_TZ)}] Ingestion complete.")
+      except Exception as e:
+        print(f"Error during ingestion execution: {e}")
+
+      sleep_seconds = get_seconds_until_next_half_hour()
+
+      next_run = datetime.now(MANILA_TZ) + timedelta(seconds=sleep_seconds)
+
+      print(
+        f"Next ingestion scheduled for "
+        f"{next_run.strftime('%Y-%m-%d %H:%M:%S')}"
+      )
+
+      time.sleep(sleep_seconds)
 
 if __name__ == "__main__":
     main()
