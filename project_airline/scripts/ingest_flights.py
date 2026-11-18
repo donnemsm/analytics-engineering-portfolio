@@ -4,7 +4,8 @@ import duckdb
 import requests
 from ops.run_helpers import generate_run_id
 
-OPENSKY_LIVE_URL = "https://opensky-network.org"
+OPENSKY_LIVE_URL = "https://opensky-network.org/api/states/all"
+REQUEST_HEADERS = {"User-Agent": "ProjectAirline-AnalyticsPipeline/1.0"}
 
 
 def ingest_data() -> bool:
@@ -52,7 +53,9 @@ def ingest_data() -> bool:
         " connecting to OpenSky..."
     )
 
-    response = requests.get(OPENSKY_LIVE_URL, timeout=30)
+    response = requests.get(
+        OPENSKY_LIVE_URL, headers=REQUEST_HEADERS, timeout=30
+    )
 
     if response.status_code == 200:
       data = response.json()
@@ -155,7 +158,6 @@ def ingest_data() -> bool:
     return False
 
   finally:
-    # Always release the DuckDB writer lock before downstream Silver steps run
     conn.close()
 
 
