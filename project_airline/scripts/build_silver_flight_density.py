@@ -61,12 +61,17 @@ def build_silver_flight_density(full_refresh: bool = False) -> None:
                 lon_grid,
                 aircraft_count
             )
-            WITH valid_observations AS (
+            WITH ranked_snapshots AS (
                 SELECT
                     icao24,
-                    TO_TIMESTAMP(time_position) AS position_ts,
-                    FLOOR(latitude)  AS lat_grid,
-                    FLOOR(longitude) AS lon_grid
+                    time_position,
+                    latitude,
+                    longitude,
+                    ingested_at,
+                    DENSE_RANK() OVER (
+                        PARTITION BY TIME_BUCKET(INTERVAL '30 minutes', ingested_at)
+                        ORDER BY ingested_at DESC
+                    ) AS snapshot_rank
                 FROM live_flight_states
                 WHERE
                     on_ground = FALSE
@@ -76,23 +81,33 @@ def build_silver_flight_density(full_refresh: bool = False) -> None:
                     AND ingested_at IS NOT NULL
                     -- Normalize naive Asia/Manila (UTC+8) ingested_at to UTC epoch seconds
                     AND (EPOCH(ingested_at AT TIME ZONE 'Asia/Manila') - time_position)
-                        BETWEEN {CLOCK_SKEW_TOLERANCE_SECONDS} AND {STALE_THRESHOLD_SECONDS}
+                        BETWEEN -5 AND 300
                     AND {watermark_filter}
+            ),
+            valid_observations AS (
+                SELECT
+                    icao24,
+                    TO_TIMESTAMP(time_position) AS position_ts,
+                    FLOOR(latitude)  AS lat_grid,
+                    FLOOR(longitude) AS lon_grid
+                FROM ranked_snapshots
+                WHERE snapshot_rank = 1
             )
-            SELECT
-                TIME_BUCKET(INTERVAL '30 minutes', position_ts) AS observation_window,
-                lat_grid,
-                lon_grid,
-                COUNT(DISTINCT icao24) AS aircraft_count
-            FROM valid_observations
-            GROUP BY
-                observation_window,
-                lat_grid,
-                lon_grid
-            ORDER BY
-                observation_window,
-                lat_grid,
-                lon_grid
+        SELECT
+            TIME_BUCKET(INTERVAL '30 minutes', position_ts) AS observation_window,
+            lat_grid,
+            lon_grid,
+            COUNT(DISTINCT icao24) AS aircraft_count
+        FROM valid_observations
+        GROUP BY
+            observation_window,
+            lat_grid,
+            lon_grid
+        ORDER BY
+            observation_window,
+            lat_grid,
+            lon_grid
+
         """)
 
     conn.execute("COMMIT")
