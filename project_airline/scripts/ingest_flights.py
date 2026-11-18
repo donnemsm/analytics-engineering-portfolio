@@ -4,65 +4,54 @@ import duckdb
 import requests
 from ops.run_helpers import generate_run_id
 
-OPENSKY_LIVE_URL = "https://opensky-network.org/api/states/all"
+OPENSKY_LIVE_URL = "https://opensky-network.org"
 
 
-def ingest_data():
-
+def ingest_data() -> bool:
   run_id = generate_run_id()
-
   start_time = datetime.now(timezone.utc)
-
   print(f"Run ID: {run_id}")
 
-  #Absolute path rooted in the project structure
   db_path = Path(__file__).resolve().parent.parent / "db" / "airline_ops.db"
-  # db_path = Path("db/airline_ops.db")
   db_path.parent.mkdir(parents=True, exist_ok=True)
   conn = duckdb.connect(str(db_path))
 
-  conn.execute("""
-INSERT INTO ops.ingestion_runs (
-
-    run_id,
-    started_at,
-    status
-
-)
-VALUES (?, ?, ?)
-""",
-[
-    run_id,
-    start_time,
-    "RUNNING"
-])
-
-
-  # Ensure the real live flight states table exists
-  conn.execute("""
-        CREATE TABLE IF NOT EXISTS live_flight_states (
-            icao24 VARCHAR,
-            callsign VARCHAR,
-            origin_country VARCHAR,
-            time_position BIGINT,
-            last_contact BIGINT,
-            longitude DOUBLE,
-            latitude DOUBLE,
-            baro_altitude DOUBLE,
-            on_ground BOOLEAN,
-            velocity DOUBLE,
-            true_track DOUBLE,
-            vertical_rate DOUBLE,
-            ingested_at TIMESTAMP
-        );
-    """)
-
-  print(
-      f"[{datetime.now(timezone.utc)}] Executing live ingestion worker:"
-      " connecting to OpenSky..."
-  )
-
   try:
+    conn.execute(
+        """
+            INSERT INTO ops.ingestion_runs (
+                run_id,
+                started_at,
+                status
+            )
+            VALUES (?, ?, ?)
+            """,
+        [run_id, start_time, "RUNNING"],
+    )
+
+    conn.execute("""
+            CREATE TABLE IF NOT EXISTS live_flight_states (
+                icao24 VARCHAR,
+                callsign VARCHAR,
+                origin_country VARCHAR,
+                time_position BIGINT,
+                last_contact BIGINT,
+                longitude DOUBLE,
+                latitude DOUBLE,
+                baro_altitude DOUBLE,
+                on_ground BOOLEAN,
+                velocity DOUBLE,
+                true_track DOUBLE,
+                vertical_rate DOUBLE,
+                ingested_at TIMESTAMP
+            );
+        """)
+
+    print(
+        f"[{datetime.now(timezone.utc)}] Executing live ingestion worker:"
+        " connecting to OpenSky..."
+    )
+
     response = requests.get(OPENSKY_LIVE_URL, timeout=30)
 
     if response.status_code == 200:
@@ -72,29 +61,22 @@ VALUES (?, ?, ?)
 
       if not states:
         end_time = datetime.now(timezone.utc)
-
-        conn.execute("""
-        UPDATE ops.ingestion_runs
-        SET
-          completed_at = ?,
-          status = ?,
-          error_message = ?
-        WHERE run_id = ?
-        """,
-        [
-          end_time,
-          "FAILED",
-          "No states returned",
-          run_id
-        ])
-
+        conn.execute(
+            """
+                    UPDATE ops.ingestion_runs
+                    SET
+                        completed_at = ?,
+                        status = ?,
+                        error_message = ?
+                    WHERE run_id = ?
+                    """,
+            [end_time, "FAILED", "No states returned", run_id],
+        )
         print("API returned 0 active states.")
-        conn.close()
-        return
+        return False
 
       rows = []
       for s in states:
-        # OpenSky returns a list array for each state vector
         rows.append((
             s[0],  # icao24
             s[1].strip() if s[1] else None,  # callsign
@@ -113,78 +95,68 @@ VALUES (?, ?, ?)
 
       conn.executemany(
           """
-            INSERT INTO live_flight_states VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
+                INSERT INTO live_flight_states VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
           rows,
       )
 
       end_time = datetime.now(timezone.utc)
+      duration = (end_time - start_time).total_seconds()
 
-      duration = (
-          end_time - start_time
-      ).total_seconds()
-
-      conn.execute("""
-      UPDATE ops.ingestion_runs
-      SET
-          completed_at = ?,
-          status = ?,
-          rows_received = ?,
-          duration_seconds = ?
-      WHERE run_id = ?
-      """,
-[
-    end_time,
-    "SUCCESS",
-    len(rows),
-    duration,
-    run_id
-])
+      conn.execute(
+          """
+                UPDATE ops.ingestion_runs
+                SET
+                    completed_at = ?,
+                    status = ?,
+                    rows_received = ?,
+                    duration_seconds = ?
+                WHERE run_id = ?
+                """,
+          [end_time, "SUCCESS", len(rows), duration, run_id],
+      )
 
       print(
           f"Successfully ingested {len(rows)} real aircraft vectors into"
           " live_flight_states."
       )
+      return True
+
     else:
-
       end_time = datetime.now(timezone.utc)
-
-      conn.execute("""
-      UPDATE ops.ingestion_runs
-      SET
-        completed_at = ?,
-        status = ?,
-        error_message = ?
-      WHERE run_id = ?
-      """,
-      [
-        end_time,
-        "FAILED",
-        f"HTTP {response.status_code}",
-        run_id
-      ])
+      conn.execute(
+          """
+                UPDATE ops.ingestion_runs
+                SET
+                    completed_at = ?,
+                    status = ?,
+                    error_message = ?
+                WHERE run_id = ?
+                """,
+          [end_time, "FAILED", f"HTTP {response.status_code}", run_id],
+      )
       print(f"API Error {response.status_code}: {response.text}")
+      return False
 
   except Exception as e:
-
     end_time = datetime.now(timezone.utc)
-
-    conn.execute("""
-    UPDATE ops.ingestion_runs
-    SET
-        completed_at = ?,
-        status = ?,
-        error_message = ?
-    WHERE run_id = ?
-    """,
-    [
-        end_time,
-        "FAILED",
-        str(e),
-        run_id
-    ])
-
+    conn.execute(
+        """
+            UPDATE ops.ingestion_runs
+            SET
+                completed_at = ?,
+                status = ?,
+                error_message = ?
+            WHERE run_id = ?
+            """,
+        [end_time, "FAILED", str(e), run_id],
+    )
     print(f"Ingestion failed with exception: {e}")
+    return False
+
+  finally:
+    # Always release the DuckDB writer lock before downstream Silver steps run
+    conn.close()
 
 
 if __name__ == "__main__":
