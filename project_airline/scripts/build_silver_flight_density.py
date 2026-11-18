@@ -1,13 +1,18 @@
 import sys
 import duckdb
 
-DB_PATH = "db/airline_ops.db"
+from pathlib import Path
+import sys
+import duckdb
+
+DB_PATH = Path(__file__).resolve().parent.parent / "db" / "airline_ops.db"
 STALE_THRESHOLD_SECONDS = 300  # 5-minute max transponder delay
 CLOCK_SKEW_TOLERANCE_SECONDS = -5  # 5-second tolerance for minor clock drift
 
 
 def build_silver_flight_density(full_refresh: bool = False) -> None:
-  conn = duckdb.connect(DB_PATH)
+  DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+  conn = duckdb.connect(str(DB_PATH))
 
   try:
     conn.execute("BEGIN TRANSACTION")
