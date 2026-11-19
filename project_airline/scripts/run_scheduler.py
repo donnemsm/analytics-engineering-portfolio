@@ -9,6 +9,9 @@ sys.path.append(str(script_dir))
 
 from ingest_flights import ingest_data
 from build_silver_flight_density import build_silver_flight_density
+from validate_silver import validate_silver
+from build_gold_marts import build_gold_marts
+from validate_gold import validate_gold
 
 # Manila timezone is UTC+8
 MANILA_TZ = timezone(timedelta(hours=8))
@@ -50,28 +53,52 @@ def main():
   # Wait until the next half-hour mark
   time.sleep(initial_delay)
 
-  # Execution loop: Run Bronze ingestion -> Silver transformation sequentially
+  # Execution loop: Run Bronze -> Silver -> Silver DQ -> Gold -> Gold DQ sequentially
   while True:
     try:
-      print(f"[{datetime.now(MANILA_TZ)}] Step 1/2: Executing Bronze ingestion...")
+      print(f"[{datetime.now(MANILA_TZ)}] Step 1/5: Executing Bronze ingestion...")
       bronze_succeeded = ingest_data()
 
       if bronze_succeeded:
         print(
-            f"[{datetime.now(MANILA_TZ)}] Step 2/2: Executing incremental"
+            f"[{datetime.now(MANILA_TZ)}] Step 2/5: Executing incremental"
             " Silver transformation..."
         )
         build_silver_flight_density(full_refresh=False)
+
         print(
-            f"[{datetime.now(MANILA_TZ)}] End-to-end Bronze -> Silver cycle"
-            " complete."
+            f"[{datetime.now(MANILA_TZ)}] Step 3/5: Running Silver data"
+            " quality gate..."
+        )
+        validate_silver()
+
+        print(
+            f"[{datetime.now(MANILA_TZ)}] Step 4/5: Materializing Gold"
+            " semantic marts..."
+        )
+        build_gold_marts()
+
+        print(
+            f"[{datetime.now(MANILA_TZ)}] Step 5/5: Running Gold data quality"
+            " gate..."
+        )
+        validate_gold()
+
+        print(
+            f"[{datetime.now(MANILA_TZ)}] End-to-end Bronze -> Silver -> Gold"
+            " cycle complete."
         )
       else:
         print(
-            f"[{datetime.now(MANILA_TZ)}] Skipping Silver transformation"
+            f"[{datetime.now(MANILA_TZ)}] Skipping Silver/Gold transformations"
             " because Bronze ingestion did not succeed."
         )
 
+    except SystemExit as dq_exit:
+      print(
+          f"[{datetime.now(MANILA_TZ)}] Pipeline DQ gate halted cycle"
+          f" (exit code {dq_exit.code})."
+      )
     except Exception as e:
       print(f"[{datetime.now(MANILA_TZ)}] Pipeline cycle error: {e}")
 
