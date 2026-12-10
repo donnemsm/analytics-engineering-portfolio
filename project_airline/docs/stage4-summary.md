@@ -1,100 +1,60 @@
-# Project Airline
+# Project Airline — Stage 4: Curated Spatial-Temporal Layer (Silver)
 
-## Stage 4 - Curated Spatial-Temporal Layer (Silver)
+**Status:** COMPLETE  
+**Branch / Key Commits:** `feature/stage4-silver-density` (`0202f2e`..`69dd422`)
 
-### Objective
+## 1. Objective
+Transform raw, append-only Bronze telemetry (`live_flight_states`) into an idempotent, event-time aligned, and sampling-normalized Silver spatial-temporal table (`silver_flight_density_30min`) free of transponder staleness and multi-poll sampling inflation.
 
-Establish an idempotent, event-time aligned, and sampling-normalized Silver aggregation layer (`silver_flight_density_30min`) capable of supporting downstream Gold KPIs, congestion analytics, and BI visualization without raw telemetry noise or duplicate sampling bias.
-
-### Architecture
+## 2. Architecture & Data Flow
 
 ```text
 live_flight_states (Bronze - Append-Only)
-    ↓
-build_silver_flight_density.py (Snapshot Deduplication + Event-Time Delete-Insert)
-    ↓
-silver_flight_density_30min (Silver)
-    ↓
-validate_silver.py (Read-Only Data Quality Gate)
+          │
+          ▼
+scripts/build_silver_flight_density.py (DENSE_RANK Deduplication + 30-Min Lookback Delete-Insert)
+          │
+          ▼
+silver_flight_density_30min (Curated Silver Table)
+          │
+          ▼
+scripts/validate_silver.py (Read-Only 5/5 Data Quality Gate)
 ```
 
----
+## 3. Deliverables & Artifacts
 
-### Stage 4 Investigation & Engineering Controls
+| Artifact | Type | Purpose |
+| :--- | :--- | :--- |
+| `scripts/build_silver_flight_density.py` | Script | Materializes `silver_flight_density_30min` incrementally (or via `--full-refresh`) inside `BEGIN TRANSACTION / COMMIT` (`03c7d0d`, `8877a93`, `2b41f58`). |
+| `scripts/validate_silver.py` | Script | Executes 5 read-only (`read_only=True`) data quality checks against Silver (`1096308`). |
+| `scripts/run_scheduler.py` | Script | Wires incremental Silver build and validation sequentially after Bronze ingestion (`0202f2e`). |
+| `docs/adr_002_silver_event_time.md` | ADR | Documents event-time bucketing, `DENSE_RANK()` canonical snapshot selection, and transactional delete-insert (`69dd422`). |
 
-Before certifying the Silver layer, raw Bronze telemetry was analyzed for temporal drift, transponder staleness, irregular manual sampling frequency, and incremental replay safety:
+## 4. Schema & Grain Contracts
+- **Target Object:** `silver_flight_density_30min` (`observation_window TIMESTAMP`, `lat_grid DOUBLE`, `lon_grid DOUBLE`, `aircraft_count BIGINT`)
+- **Grain:** `(observation_window, lat_grid, lon_grid)` — 30-minute event-time window (`TIME_BUCKET(INTERVAL '30 minutes', TO_TIMESTAMP(time_position))`, rendered in local `Asia/Manila` session time) × `1° × 1°` spatial grid cell.
+- **Timezone & Latency Semantics:**
+  - `ingested_at` is stored as naive local **Asia/Manila (`UTC+8`)** and explicitly normalized via `EPOCH(ingested_at AT TIME ZONE 'Asia/Manila')` against UTC epoch `time_position`.
+  - Freshness lag guard enforces `-5 <= lag_seconds <= 300` (`CLOCK_SKEW_TOLERANCE_SECONDS = -5`, `STALE_THRESHOLD_SECONDS = 300`).
+- **Canonical Snapshot Filter:** `DENSE_RANK() OVER (PARTITION BY TIME_BUCKET(INTERVAL '30 minutes', ingested_at) ORDER BY ingested_at DESC) = 1` normalizes multi-poll windows to one canonical batch per 30-minute bucket.
 
-- Event-time vs. ingestion-time alignment (`time_position` vs. `ingested_at`)
-- Timezone normalization between naive `Asia/Manila` (`UTC+8`) storage and UTC epoch seconds
-- Stale transponder latency filtering (`>300` seconds lag)
-- Ingestion snapshot deduplication (`DENSE_RANK()` to select 1 canonical batch per 30-minute bucket)
-- Spatial grid discretization (`1° × 1°` latitude/longitude buckets)
-- Incremental boundary window idempotency (`30-minute` watermark lookback)
-- DuckDB single-writer concurrency isolation
+## 5. Validation & Operational Evidence
 
----
+### Point-in-Time Scale & DQ Verification (Snapshot: 2026-11-18)
+- **Observation Window Range:** `2026-11-05 18:00:00` through `2026-11-18 21:30:00` MNL (`442` active windows, `974,866` curated rows).
+- **Automated Silver DQ Suite (`scripts/validate_silver.py` — 5/5 PASS):**
+  - `non_empty_table`: **PASS**
+  - `no_null_keys_or_metrics`: **PASS**
+  - `positive_aircraft_count`: **PASS**
+  - `unique_grain_keys` (`0` duplicate `(observation_window, lat_grid, lon_grid)` keys): **PASS**
+  - `valid_coordinate_bounds` (`lat` in `[-90, 90]`, `lon` in `[-180, 180]`): **PASS**
 
-### Key Findings & Validation Metrics
+## 6. Key Engineering Decisions & Lessons Learned
+- **Preserve Bronze Immutability, Normalize Sampling in Silver ([ADR-002](./adr_002_silver_event_time.md)):** Ranking ingestion batches via `DENSE_RANK()` in Silver eliminated artificial aircraft inflation during early multi-poll test windows without deleting Bronze audit history.
+- **Explicit Timezone Normalization:** Naive DuckDB `TIMESTAMP` values require explicit `AT TIME ZONE 'Asia/Manila'` conversion before comparing against UTC Unix epoch `time_position` (preventing an 8-hour `28,800s` false-staleness bug).
+- **Read-Only Consumer Isolation:** Running `validate_silver.py` with `read_only=True` prevents DuckDB single-writer lock conflicts during scheduler execution.
 
-#### Dataset Coverage & Scale
-
-- **Observation Window Range:** `2026-11-05 18:00:00` through `2026-11-18 21:30:00`
-- **Active 30-Minute Windows:** `442`
-- **Curated Silver Rows:** `974,866`
-- **Grain:** `(observation_window, lat_grid, lon_grid)`
-
-#### Data Quality & Freshness Filtering
-
-Raw `live_flight_states` vectors pass through strict Silver quality predicates prior to aggregation:
-
-- Airborne aircraft only (`on_ground = FALSE`)
-- Valid geographic bounds (`latitude BETWEEN -90 AND 90`, `longitude BETWEEN -180 AND 180`)
-- Non-null `time_position` and `ingested_at`
-- Freshness latency guard: `(EPOCH(ingested_at AT TIME ZONE 'Asia/Manila') - time_position) BETWEEN -5 AND 300`
-- Canonical snapshot selection: `DENSE_RANK() OVER (PARTITION BY TIME_BUCKET(INTERVAL '30 minutes', ingested_at) ORDER BY ingested_at DESC) = 1`
-
-#### Automated Silver DQ Suite (`validate_silver.py`)
-
-Executed via `duckdb.connect(..., read_only=True)` to prevent write-lock contention:
-
-- `non_empty_table`: **PASS**
-- `no_null_keys_or_metrics`: **PASS**
-- `positive_aircraft_count`: **PASS**
-- `unique_grain_keys` (`0` duplicates across `974,866` rows): **PASS**
-- `valid_coordinate_bounds`: **PASS**
-
----
-
-### Engineering Lessons Learned
-
-#### Preserve Bronze Immutability, Normalize Sampling in Silver
-
-During early development, multiple ad-hoc ingestion runs occurred inside single 30-minute intervals. Rather than deleting historical rows from append-only `live_flight_states`, ranking batches via `DENSE_RANK()` in Silver preserves full Bronze auditability while ensuring statistically consistent 30-minute snapshots.
-
-#### Timezone Semantics Must Be Explicit
-
-Naive `TIMESTAMP` columns in DuckDB do not carry offset metadata. Explicitly normalizing `ingested_at AT TIME ZONE 'Asia/Manila'` before computing epoch differences prevented an 8-hour (`28,800s`) false-staleness bug.
-
-#### Isolate Read-Only Consumers
-
-Separating write transformations (`build_silver_flight_density.py`) from read-only validation (`validate_silver.py`) and BI layers ensures zero concurrency failures on embedded analytical databases.
-
----
-
-### Stage 4 Outcome
-
-- ✅ Timezone-Normalized Event-Time Alignment
-- ✅ Stale Transponder & Geospatial Bounds Filtering
-- ✅ Canonical 30-Minute Snapshot Deduplication (`DENSE_RANK()`)
-- ✅ Idempotent Incremental Delete-Insert Pipeline
-- ✅ Sequential Scheduler Orchestration (`run_scheduler.py`)
-- ✅ Automated Read-Only Data Quality Gate (`validate_silver.py`)
-- ✅ Architecture Decision Record (`ADR-002`)
-
-### Final Silver Table
-
-`silver_flight_density_30min`
-
-### Stage 4 Status
-
-**COMPLETE**
+## 7. Stage Outcome & Handoff
+- [x] Idempotent incremental Silver pipeline (`30-min` watermark lookback inside `BEGIN TRANSACTION / COMMIT`)
+- [x] 5/5 automated read-only Silver DQ gate integrated into `scripts/run_scheduler.py`
+- [x] Stage 4 commit history (`0202f2e`, `03c7d0d`, `8877a93`, `1096308`, `2b41f58`, `69dd422`)
