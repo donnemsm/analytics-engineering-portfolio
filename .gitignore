@@ -1,0 +1,5 @@
+
+# DuckDB database and write-ahead log files
+*.db
+*.duckdb
+*.wal
