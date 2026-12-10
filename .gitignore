@@ -3,3 +3,13 @@
 *.db
 *.duckdb
 *.wal
+
+# Python & dbt artifacts
+env/
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+target/
+dbt_packages/
+logs/
