@@ -1,0 +1,2 @@
+• Monorepo Isolation: Never modify project_airline/ while working on project_financials/, and keep Python virtual environments isolated (project_financials/env).
+• Zero Binary Artifacts: Never stage or commit .duckdb, .db, or .parquet data files.

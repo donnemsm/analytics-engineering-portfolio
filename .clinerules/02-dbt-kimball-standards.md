@@ -1,0 +1,1 @@
+• dbt & Kimball Standards: Enforce stg_ / int_ / dim_ / fct_ prefixes, explicit grain contracts, and unique + not_null YAML tests on every primary key.
